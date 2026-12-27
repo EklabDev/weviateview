@@ -19,6 +19,6 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src/**/*", "src/renderer/types/**/*"],
-  "exclude": ["node_modules", "dist", "src/main"]
+  "include": ["src/**/*", "tests/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

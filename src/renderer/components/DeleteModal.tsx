@@ -5,11 +5,11 @@ interface DeleteModalProps {
   onClose: () => void;
   onDelete: () => void;
   collectionName: string;
+  warning?: string;
 }
 
-export function DeleteModal({ isOpen, onClose, onDelete, collectionName }: DeleteModalProps) {
+export function DeleteModal({ isOpen, onClose, onDelete, collectionName, warning }: DeleteModalProps) {
   const [inputValue, setInputValue] = useState('');
-  const modalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function DeleteModal({ isOpen, onClose, onDelete, collectionName }: Delet
 
   return (
     <div
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 text-gray-900"
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 text-gray-900"
       onClick={onClose}
     >
       <div
@@ -67,6 +67,7 @@ export function DeleteModal({ isOpen, onClose, onDelete, collectionName }: Delet
           <p className="text-gray-700">
             You are about to delete the collection &quot;{collectionName}&quot;. This action cannot be undone.
           </p>
+          {warning && <p className="text-red-700">{warning}</p>}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">

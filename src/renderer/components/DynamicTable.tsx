@@ -1,17 +1,46 @@
 import React from 'react';
+import type { CollectionInfo, Row } from '../lib/db';
 
 export type ColumnDef = {
   key: string;
   label: string;
   dataType?: string[];
+  sortable?: boolean;
   render?: (value: unknown, row?: TableData) => React.ReactNode;
 };
 
-type TableData = Record<string, unknown> & {
-  _additional?: {
-    id: string;
-  };
-};
+type TableData = Record<string, unknown> & { _additional?: Row['_additional'] };
+
+const IMAGE_SIGNATURES: [string, string][] = [
+  ['iVBORw0KGgo', 'image/png'],
+  ['/9j/', 'image/jpeg'],
+  ['R0lGOD', 'image/gif'],
+  ['UklGR', 'image/webp'],
+];
+
+/** Shows a stored blob as a picture when its first bytes are those of an image. */
+function Blob({ base64 }: { base64: string }) {
+  // Sent instead of the content when it is too large for a table.
+  if (base64.startsWith('size:')) {
+    return <span className="text-gray-600">binary, {(Number(base64.slice(5)) / 1024 / 1024).toFixed(1)} MB</span>;
+  }
+  const type = IMAGE_SIGNATURES.find(([start]) => base64.startsWith(start))?.[1];
+  if (type) return <img src={`data:${type};base64,${base64}`} alt="" className="h-16 max-w-32 object-contain" />;
+  return <span className="text-gray-600">binary, {Math.round((base64.length * 3) / 4 / 1024)} KB</span>;
+}
+
+/** The ID column followed by one column per property. */
+export function propertyColumns(collection: CollectionInfo, sortable = false): ColumnDef[] {
+  return [
+    { key: '_id', label: 'id', render: (_value, row) => row?._additional?.id ?? '' },
+    ...collection.properties.map((prop) => ({
+      key: prop.name,
+      label: prop.name,
+      dataType: prop.dataType,
+      sortable: sortable && prop.sortable !== false && !prop.name.startsWith('_') && !/\[\]$|^(json|blob)$/.test(prop.dataType[0]),
+    })),
+  ];
+}
 
 type DynamicTableProps = {
   columns: ColumnDef[];
@@ -51,12 +80,12 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
 
   const getSortIcon = (columnKey: string) => {
     const column = columns.find((col) => col.key === columnKey);
-    if (!column?.dataType?.includes('date')) {
+    if (!column?.sortable) {
       return null;
     }
 
     if (sortConfig?.key !== columnKey) {
-      return <span>↓</span>; // Show descending arrow as default
+      return <span className="text-gray-400">↕</span>;
     }
     return sortConfig.direction === 'asc' ? <span>↑</span> : <span>↓</span>;
   };
@@ -70,10 +99,11 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
     if (value === null || value === undefined) {
       return '';
     }
-    if (typeof value === 'object') {
-      return JSON.stringify(value);
+    if (column.dataType?.[0] === 'blob' && typeof value === 'string') {
+      return <Blob base64={value} />;
     }
-    return String(value);
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
   };
 
   return (
@@ -89,11 +119,11 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
             {columns.map((column) => (
               <th
                 key={column.key}
-                onClick={() => onSort?.(column.key)}
+                onClick={() => column.sortable && onSort?.(column.key)}
                 className={`px-6 py-3 text-left text-xs font-medium text-gray-900 uppercase tracking-wider ${
-                  column.dataType?.includes('date') ? 'cursor-pointer hover:bg-gray-100' : ''
+                  column.sortable ? 'cursor-pointer hover:bg-gray-100' : ''
                 }`}
-                title={column.dataType ? `Type: ${column.dataType[0]}` : 'unknown'}
+                title={column.dataType ? `Type: ${column.dataType[0]}` : undefined}
               >
                 <div className="flex items-center gap-1">
                   {column.label}

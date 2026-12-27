@@ -1,47 +1,37 @@
-import { useState, useEffect } from 'react';
-import { createCollection, CreateCollectionSchema } from '../lib/weaviate';
+import { useState } from 'react';
+import type { CollectionKind, DatabaseClient, ProviderInfo } from '../lib/db';
 
 interface CreateCollectionModalProps {
-  isOpen: boolean;
+  client: DatabaseClient;
+  options: NonNullable<ProviderInfo['createCollection']>;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-const DATA_TYPES = [
-  'string',
-  'text',
-  'int',
-  'number',
-  'boolean',
-  'date',
-  'string[]',
-  'text[]',
-  'int[]',
-  'number[]',
-  'boolean[]',
-  'date[]',
-];
+const KIND_LABELS: Record<CollectionKind, string> = {
+  collection: 'Collection',
+  node: 'Node (vertex)',
+  edge: 'Relationship (edge)',
+  document: 'Document',
+};
 
-export function CreateCollectionModal({ isOpen, onClose, onSuccess }: CreateCollectionModalProps) {
+const EMPTY_PROPERTY = { name: '', dataType: ['text'], description: '' };
+
+export function CreateCollectionModal({ client, options, onClose, onSuccess }: CreateCollectionModalProps) {
+  const { propertyTypes, vector, kinds } = options;
   const [collectionName, setCollectionName] = useState('');
   const [description, setDescription] = useState('');
-  const [properties, setProperties] = useState<Array<{ name: string; dataType: string[]; description: string }>>([
-    { name: '', dataType: ['string'], description: '' },
-  ]);
+  const [kind, setKind] = useState<CollectionKind | undefined>(kinds?.[0]);
+  const [vectorSize, setVectorSize] = useState('');
+  const [distance, setDistance] = useState(vector?.distances[0]);
+  const [properties, setProperties] = useState<Array<{ name: string; dataType: string[]; description: string }>>(
+    propertyTypes ? [EMPTY_PROPERTY] : [],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setCollectionName('');
-      setDescription('');
-      setProperties([{ name: '', dataType: ['string'], description: '' }]);
-      setError(null);
-    }
-  }, [isOpen]);
-
   const addProperty = () => {
-    setProperties([...properties, { name: '', dataType: ['string'], description: '' }]);
+    setProperties([...properties, EMPTY_PROPERTY]);
   };
 
   const removeProperty = (index: number) => {
@@ -73,21 +63,20 @@ export function CreateCollectionModal({ isOpen, onClose, onSuccess }: CreateColl
           description: p.description.trim() || undefined,
         }));
 
-      if (validProperties.length === 0) {
-        throw new Error('At least one property is required');
+      const size = Number(vectorSize);
+      const needsSize = vector?.size === 'required' || (vector?.size === 'optional' && vectorSize !== '');
+      if (needsSize && (!Number.isInteger(size) || size < 1)) {
+        throw new Error('Vector size must be a whole number above 0');
       }
 
-      // Ensure collection name starts with uppercase
-      const className = collectionName.trim();
-      const formattedClassName = className.charAt(0).toUpperCase() + className.slice(1);
-
-      const schema: CreateCollectionSchema = {
-        class: formattedClassName,
+      await client.createCollection!({
+        name: collectionName.trim(),
         description: description.trim() || undefined,
         properties: validProperties,
-      };
-
-      await createCollection(schema);
+        kind,
+        vectorSize: size || undefined,
+        distance,
+      });
       onSuccess();
       onClose();
     } catch (err) {
@@ -97,10 +86,8 @@ export function CreateCollectionModal({ isOpen, onClose, onSuccess }: CreateColl
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 text-gray-900">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 text-gray-900">
       <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <h2 className="text-2xl font-bold mb-4">Create New Collection</h2>
 
@@ -134,65 +121,116 @@ export function CreateCollectionModal({ isOpen, onClose, onSuccess }: CreateColl
             />
           </div>
 
-          <div>
-            <div className="flex justify-between items-center mb-2">
-              <label className="block text-sm font-medium text-gray-700">Properties *</label>
-              <button
-                type="button"
-                onClick={addProperty}
-                className="text-sm text-blue-600 hover:text-blue-800"
+          {kinds && (
+            <label className="block text-sm font-medium text-gray-700">
+              Kind
+              <select
+                value={kind}
+                onChange={(e) => setKind(e.target.value as CollectionKind)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
               >
-                + Add Property
-              </button>
-            </div>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {KIND_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
-            <div className="space-y-3">
-              {properties.map((prop, index) => (
-                <div key={index} className="flex gap-2 items-start p-3 border border-gray-200 rounded">
-                  <div className="flex-1">
-                    <input
-                      type="text"
-                      value={prop.name}
-                      onChange={(e) => updateProperty(index, 'name', e.target.value)}
-                      placeholder="Property name"
-                      className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <select
-                      value={prop.dataType[0] || 'string'}
-                      onChange={(e) => updateProperty(index, 'dataType', [e.target.value])}
-                      className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
-                    >
-                      {DATA_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex-1">
-                    <input
-                      type="text"
-                      value={prop.description}
-                      onChange={(e) => updateProperty(index, 'description', e.target.value)}
-                      placeholder="Description (optional)"
-                      className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
-                    />
-                  </div>
-                  {properties.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeProperty(index)}
-                      className="px-2 py-1 text-red-600 hover:text-red-800 text-sm"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              ))}
+          {vector && (
+            <div className="grid grid-cols-2 gap-4">
+              {vector.size !== 'none' && (
+                <label className="block text-sm font-medium text-gray-700">
+                  Vector size{vector.size === 'required' ? ' *' : ' (blank for none)'}
+                  <input
+                    type="number"
+                    min="1"
+                    value={vectorSize}
+                    onChange={(e) => setVectorSize(e.target.value)}
+                    placeholder="1536"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                  />
+                </label>
+              )}
+              {vector.distances.length > 0 && (
+                <label className="block text-sm font-medium text-gray-700">
+                  Distance
+                  <select
+                    value={distance}
+                    onChange={(e) => setDistance(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                  >
+                    {vector.distances.map((d) => (
+                      <option key={d}>{d}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
-          </div>
+          )}
+
+          {propertyTypes && (
+            <div>
+              <div className="flex justify-between items-center mb-2">
+                <label className="block text-sm font-medium text-gray-700">Properties</label>
+                <button
+                  type="button"
+                  onClick={addProperty}
+                  className="text-sm text-blue-600 hover:text-blue-800"
+                >
+                  + Add Property
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {properties.map((prop, index) => (
+                  <div key={index} className="flex gap-2 items-start p-3 border border-gray-200 rounded">
+                    <div className="flex-1">
+                      <input
+                        type="text"
+                        value={prop.name}
+                        onChange={(e) => updateProperty(index, 'name', e.target.value)}
+                        placeholder="Property name"
+                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <select
+                        value={prop.dataType[0]}
+                        onChange={(e) => updateProperty(index, 'dataType', [e.target.value])}
+                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+                      >
+                        {propertyTypes.map((type) => (
+                          <option key={type} value={type}>
+                            {type}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex-1">
+                      <input
+                        type="text"
+                        value={prop.description}
+                        onChange={(e) => updateProperty(index, 'description', e.target.value)}
+                        placeholder="Description (optional)"
+                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+                      />
+                    </div>
+                    {properties.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeProperty(index)}
+                        className="px-2 py-1 text-red-600 hover:text-red-800 text-sm"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">

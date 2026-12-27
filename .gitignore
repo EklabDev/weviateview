@@ -44,9 +44,7 @@ yarn-error.log*
 lerna-debug.log*
 pnpm-debug.log*
 
-# Electron
-out/
-dist/
+# Installers
 *.app
 *.dmg
 *.exe
@@ -78,4 +76,3 @@ coverage/
 # Optional: Keep package-lock.json if you want to commit it
 # Uncomment the line above if you want to ignore it
 
-release/

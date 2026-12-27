@@ -1,135 +1,63 @@
-import { useState, useEffect } from 'react';
-import { DynamicTable, ColumnDef } from './DynamicTable';
-import { CollectionInfo, searchCollections, SearchType, initializeWeaviate, getCollections } from '../lib/weaviate';
-import { CollectionData } from '../lib/weaviate';
+import { useState } from 'react';
+import type { CollectionInfo, DatabaseClient, ProviderInfo, Row } from '../lib/db';
+import { DynamicTable, ColumnDef, propertyColumns } from './DynamicTable';
 
-export function SearchView() {
-  const [collections, setCollections] = useState<CollectionInfo[]>([]);
-  const [selectedCollection, setSelectedCollection] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchType, setSearchType] = useState<SearchType>('bm25');
+interface SearchViewProps {
+  client: DatabaseClient;
+  info: ProviderInfo;
+  collections: CollectionInfo[];
+}
+
+const inputClass =
+  'w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500';
+
+export function SearchView({ client, info, collections }: SearchViewProps) {
+  const [collectionKey, setCollectionKey] = useState('');
+  const [query, setQuery] = useState('');
+  const [mode, setMode] = useState(info.searchModes[0]);
   const [limit, setLimit] = useState(10);
-  const [results, setResults] = useState<CollectionData[]>([]);
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [results, setResults] = useState<Row[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedProperties, setSelectedProperties] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    loadCollections();
-  }, []);
-
-  useEffect(() => {
-    if (selectedCollection) {
-      const collection = collections.find(c => c.name === selectedCollection);
-      if (collection) {
-        setSelectedProperties(new Set(collection.properties.map(p => p.name)));
-      }
-    }
-  }, [selectedCollection, collections]);
-
-  const loadCollections = async () => {
-    try {
-      await initializeWeaviate();
-      const data = await getCollections();
-      setCollections(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load collections');
-    }
-  };
+  const collection = collections.find((c) => c.key === collectionKey);
+  const searchable = collection?.properties.filter((p) => !p.readOnly) ?? [];
 
   const handleSearch = async () => {
-    if (!searchQuery.trim() || !selectedCollection) {
-      setError('Please enter a search query and select a collection');
-      return;
-    }
-
+    if (!collection || !query.trim() || loading) return;
     setLoading(true);
     setError(null);
-    setResults([]);
-
+    setResults(null);
     try {
-      await initializeWeaviate();
-      const properties = selectedProperties.size > 0 ? Array.from(selectedProperties) : undefined;
-      const searchResults = await searchCollections({
-        query: searchQuery,
-        collectionName: selectedCollection,
-        searchType,
-        limit,
-        properties,
-      });
-      console.log('Search results:', searchResults);
-      // Ensure all results have the expected structure
-      const normalizedResults = searchResults.map((result) => {
-        if (!result || typeof result !== 'object') {
-          return { _additional: { id: '', score: 0 } };
-        }
-        return {
-          ...result,
-          _additional: result._additional || { id: '', score: 0 },
-        };
-      });
-      setResults(normalizedResults);
+      const properties =
+        mode.usesProperties && excluded.size
+          ? searchable.map((p) => p.name).filter((name) => !excluded.has(name))
+          : undefined;
+      if (properties && !properties.length) throw new Error('Select at least one property to search');
+      setResults(await client.search(collection, { mode: mode.id, query, limit, properties }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
-      console.error('Search error:', err);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !loading) {
-      handleSearch();
-    }
-  };
-
-  const toggleProperty = (propertyName: string) => {
-    setSelectedProperties(prev => {
+  const toggleProperty = (name: string) => {
+    setExcluded((prev) => {
       const next = new Set(prev);
-      if (next.has(propertyName)) {
-        next.delete(propertyName);
-      } else {
-        next.add(propertyName);
-      }
+      if (!next.delete(name)) next.add(name);
       return next;
     });
   };
 
-  const selectedCollectionInfo = collections.find(c => c.name === selectedCollection);
-
-  const columns: ColumnDef[] = selectedCollectionInfo
-    ? selectedCollectionInfo.properties.map((prop) => ({
-        key: prop.name,
-        label: prop.name,
-        dataType: prop.dataType,
-        render: (value: unknown) => {
-          if (Array.isArray(value)) {
-            return value.join(', ');
-          }
-          if (value === null || value === undefined) {
-            return '';
-          }
-          if (typeof value === 'object') {
-            return JSON.stringify(value);
-          }
-          return String(value);
-        },
-      }))
-    : [];
-
-  // Add score column if available
-  if (results.length > 0) {
-    const firstResult = results[0];
-    const additional = firstResult?._additional as { score?: number; id?: string } | undefined;
-    if (additional?.score !== undefined) {
+  const columns: ColumnDef[] = collection ? propertyColumns(collection) : [];
+  for (const metric of ['distance', 'score'] as const) {
+    if (results?.some((row) => row._additional[metric] !== undefined)) {
       columns.unshift({
-        key: '_score',
-        label: 'Score',
-        render: (_value: unknown, row?: CollectionData) => {
-          if (!row || !row._additional) return '';
-          const score = (row._additional as { score?: number })?.score;
-          return score !== undefined ? score : '';
-        },
+        key: `_${metric}`,
+        label: metric,
+        render: (_value, row) => row?._additional?.[metric]?.toFixed(4) ?? '',
       });
     }
   }
@@ -137,96 +65,90 @@ export function SearchView() {
   return (
     <div className="space-y-6 text-gray-900">
       <div className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-2xl font-bold mb-4 ">Search Weaviate Collections</h2>
+        <h2 className="text-2xl font-bold mb-4">Search</h2>
 
         <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Collection *
-            </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Collection *
             <select
-              value={selectedCollection}
-              onChange={(e) => setSelectedCollection(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              value={collectionKey}
+              onChange={(e) => {
+                setCollectionKey(e.target.value);
+                setExcluded(new Set());
+                setResults(null);
+              }}
+              className={inputClass}
             >
               <option value="">Select a collection...</option>
-              {collections.map((collection) => (
-                <option key={collection.name} value={collection.name}>
-                  {collection.name} ({collection.count} objects)
+              {collections.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.name}
+                  {c.kind === 'edge' ? ' (relationship)' : ''}
+                  {c.count === null ? '' : ` (${c.count} objects)`}
                 </option>
               ))}
             </select>
-          </div>
+          </label>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Search Query *
-            </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Search Query *
             <input
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyPress={handleKeyPress}
-              placeholder="Enter your search query..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSearch();
+              }}
+              placeholder={mode.placeholder}
+              className={inputClass}
             />
-          </div>
+          </label>
 
           <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Search Type
-              </label>
+            <label className="block text-sm font-medium text-gray-700">
+              Search Type
               <select
-                value={searchType}
-                onChange={(e) => setSearchType(e.target.value as SearchType)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                value={mode.id}
+                onChange={(e) => {
+                  setMode(info.searchModes.find((m) => m.id === e.target.value)!);
+                  setResults(null);
+                }}
+                className={inputClass}
               >
-                <option value="bm25">BM25 (Keyword Search)</option>
-                <option value="vector">Vector Search</option>
-                <option value="hybrid">Hybrid (BM25 + Vector)</option>
+                {info.searchModes.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
               </select>
-            </div>
+            </label>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Results Limit
-              </label>
+            <label className="block text-sm font-medium text-gray-700">
+              Results Limit
               <input
                 type="number"
                 value={limit}
-                onChange={(e) => setLimit(parseInt(e.target.value) || 10)}
+                onChange={(e) => setLimit(Math.min(100, Math.max(1, parseInt(e.target.value) || 10)))}
                 min="1"
                 max="100"
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className={inputClass}
               />
-            </div>
+            </label>
           </div>
 
-          {selectedCollectionInfo && selectedCollectionInfo.properties.length > 0 && (
+          {mode.usesProperties && searchable.length > 0 && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Search Properties (optional - leave all selected to search all)
-              </label>
+              <span className="block text-sm font-medium text-gray-700 mb-2">Search Properties</span>
               <div className="flex flex-wrap gap-2 p-3 border border-gray-300 rounded-md bg-gray-50 max-h-40 overflow-y-auto">
-                {selectedCollectionInfo.properties.map((prop) => (
-                  <label
-                    key={prop.name}
-                    className="flex items-center gap-2 cursor-pointer"
-                  >
+                {searchable.map((prop) => (
+                  <label key={prop.name} className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={selectedProperties.has(prop.name)}
+                      checked={!excluded.has(prop.name)}
                       onChange={() => toggleProperty(prop.name)}
-                      className="rounded"
                     />
                     <span className="text-sm text-gray-900">
-                      {prop.name}
-                      {prop.dataType && (
-                        <span className="text-gray-600 ml-1">
-                          [{prop.dataType[0]}]
-                        </span>
-                      )}
+                      {prop.name} <span className="text-gray-600">[{prop.dataType[0]}]</span>
                     </span>
                   </label>
                 ))}
@@ -236,7 +158,7 @@ export function SearchView() {
 
           <button
             onClick={handleSearch}
-            disabled={loading || !searchQuery.trim() || !selectedCollection}
+            disabled={loading || !query.trim() || !collection}
             className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? 'Searching...' : 'Search'}
@@ -244,26 +166,16 @@ export function SearchView() {
         </div>
       </div>
 
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-          {error}
-        </div>
-      )}
+      {error && <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">{error}</div>}
 
-      {results.length > 0 && (
+      {results && results.length > 0 && (
         <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-xl font-bold mb-4">
-            Search Results ({results.length})
-          </h3>
-          <DynamicTable
-            columns={columns}
-            data={results}
-            loading={false}
-          />
+          <h3 className="text-xl font-bold mb-4">Search Results ({results.length})</h3>
+          <DynamicTable columns={columns} data={results} />
         </div>
       )}
 
-      {!loading && results.length === 0 && searchQuery && selectedCollection && (
+      {results?.length === 0 && (
         <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-3 rounded">
           No results found. Try adjusting your search query or search type.
         </div>

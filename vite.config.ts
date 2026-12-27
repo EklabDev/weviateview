@@ -5,9 +5,8 @@ import path from 'path';
 export default defineConfig({
   plugins: [react()],
   root: 'src/renderer',
-  base: './', // Use relative paths for Electron
   build: {
-    outDir: '../../dist/renderer',
+    outDir: '../../dist',
     emptyOutDir: true,
   },
   resolve: {
@@ -16,6 +15,8 @@ export default defineConfig({
     },
   },
   server: {
-    port: 3000,
+    port: 5183,
+    // Tauri loads this exact address, so fail rather than pick another port.
+    strictPort: true,
   },
 });
