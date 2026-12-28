@@ -65,6 +65,15 @@ Checks:
 - `npm run test:integration`: runs every adapter against real databases in Docker, and LanceDB through the app's own Rust code. Stop the databases with `docker compose -f docker-compose.test.yml down`.
 - `cd src-tauri && cargo test`
 
+### Releasing
+
+Pushing a tag builds the installers for macOS (Apple Silicon and Intel), Windows and Linux, and publishes them as a GitHub release. Nothing runs on ordinary pushes or pull requests.
+
+1. Set the new version in `package.json` (`npm version <version> --no-git-tag-version`) and `src-tauri/Cargo.toml`, and commit.
+2. Push a matching tag, such as `v1.1` or `v1.1.0` for version 1.1.0. The release stops if the tag and version differ.
+
+The installers are not signed with a developer certificate, so macOS and Windows warn people when they first open the app.
+
 ### Structure
 
 ```
