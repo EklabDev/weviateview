@@ -67,12 +67,13 @@ Checks:
 
 ### Releasing
 
-Pushing a tag builds the installers for macOS (Apple Silicon and Intel) and Linux, and publishes them as a GitHub release. Nothing runs on ordinary pushes or pull requests.
+The Mac apps (Apple Silicon and Intel) are built, signed and notarized on a Mac. GitHub Actions builds the Linux installers, only when started by hand.
 
-1. Set the new version in `package.json` (`npm version <version> --no-git-tag-version`) and `src-tauri/Cargo.toml`, and commit.
-2. Push a matching tag, such as `v1.2` or `v1.2.0` for version 1.2.0. The release stops if the tag and version differ.
+1. Set the new version in `package.json` (`npm version <version> --no-git-tag-version`) and `src-tauri/Cargo.toml`, commit and push.
+2. Run EKLab's `release-tauri.sh weviateview` on a Mac that has the Developer ID certificate. It makes the tag, such as `v1.2.0`, and the GitHub release.
+3. Add the Linux installers: `gh workflow run release.yml --ref v1.2.0`. The workflow file must also be on the `main` branch for this to work.
 
-There is no Windows installer; to use the app there, build it from source. The macOS app is not signed with a developer certificate, so macOS warns people when they first open it.
+There is no Windows installer; to use the app there, build it from source.
 
 ### Structure
 

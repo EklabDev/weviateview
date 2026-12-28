@@ -1,9 +1,12 @@
-# Runs only when a tag is pushed. Publishes a GitHub release once every platform has built.
+# Only runs when started by hand, for an existing tag:
+#   gh workflow run release.yml --ref v1.2
+# or "Run workflow" in the Actions tab, with the tag chosen instead of a branch.
+# The Mac apps are normally built, signed and notarized on a Mac. If that release exists,
+# this only adds the Linux installers to it. Otherwise it makes the release, with Mac apps that
+# are not notarized.
 name: Release
 
-on:
-  push:
-    tags: ['*']
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -19,6 +22,10 @@ jobs:
           node-version: 24
       - name: Check that the tag matches the app version
         run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::Choose a tag to run this for, not the branch $GITHUB_REF_NAME"
+            exit 1
+          fi
           version=$(node -p "require('./package.json').version")
           tag=${GITHUB_REF_NAME#v}
           # Allow v1.1 as well as v1.1.0 for version 1.1.0.
@@ -121,6 +128,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            find installers -type f \( -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 \
+              gh release upload "$GITHUB_REF_NAME"
+            exit 0
+          fi
           cat > notes.md <<'NOTES'
           The macOS app is not signed with a developer certificate, so macOS may block it the first time. Try to open it, then choose **Open Anyway** in System Settings > Privacy & Security.
 
