@@ -1,42 +1,33 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { DynamicTable, ColumnDef } from './DynamicTable';
-import { CollectionData, getCollectionData, deleteObjects, initializeWeaviate } from '../lib/weaviate';
+import type { CollectionInfo, DatabaseClient, ProviderInfo, Row, SortConfig } from '../lib/db';
+import { DynamicTable, propertyColumns } from './DynamicTable';
 import { DeleteObjectsModal } from './DeleteObjectsModal';
-import { CreateObjectModal } from './CreateObjectModal';
-import { EditObjectModal } from './EditObjectModal';
+import { ObjectModal } from './ObjectModal';
 
 interface CollectionViewProps {
-  collectionName: string;
-  properties: Array<{
-    name: string;
-    dataType: string[];
-    description?: string;
-  }>;
+  client: DatabaseClient;
+  collection: CollectionInfo;
+  info: ProviderInfo;
   onBack: () => void;
+  /** Called after objects change, since counts and inferred properties may differ. */
+  onChanged: () => void;
 }
 
-export function CollectionView({ collectionName, properties, onBack }: CollectionViewProps) {
-  const [data, setData] = useState<CollectionData[]>([]);
+const OBJECTS_PER_PAGE = 250;
+
+export function CollectionView({ client, collection, info, onBack, onChanged }: CollectionViewProps) {
+  const [data, setData] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sortConfig, setSortConfig] = useState<{ property: string; order: 'asc' | 'desc' } | null>(null);
+  const [sortConfig, setSortConfig] = useState<SortConfig | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingObjectId, setEditingObjectId] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [canLoadMore, setCanLoadMore] = useState(true);
+  const [nextCursor, setNextCursor] = useState<unknown | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  const OBJECTS_PER_PAGE = 250;
-
-  const scrollToBottom = () => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
 
   const scrollToTop = () => {
     topRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -47,25 +38,18 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
       if (!loadMore) {
         setLoading(true);
         setData([]);
-        setOffset(0);
       } else {
         setLoadingMore(true);
       }
 
       try {
-        await initializeWeaviate();
-        const currentOffset = loadMore ? offset : 0;
-        const newData = await getCollectionData(
-          collectionName,
-          properties,
-          sortConfig || undefined,
-          OBJECTS_PER_PAGE,
-          currentOffset,
-        );
-
-        setData((prevData) => (loadMore ? [...prevData, ...newData] : newData));
-        setOffset(currentOffset + newData.length);
-        setCanLoadMore(newData.length === OBJECTS_PER_PAGE);
+        const page = await client.getPage(collection, {
+          limit: OBJECTS_PER_PAGE,
+          cursor: loadMore ? nextCursor : undefined,
+          sort: sortConfig ?? undefined,
+        });
+        setData((prevData) => (loadMore ? [...prevData, ...page.rows] : page.rows));
+        setNextCursor(page.next);
         setError(null);
       } catch (err) {
         console.error('Error in CollectionView:', err);
@@ -75,7 +59,7 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
         setLoadingMore(false);
       }
     },
-    [collectionName, sortConfig, offset, properties],
+    [client, collection, sortConfig, nextCursor],
   );
 
   useEffect(() => {
@@ -113,11 +97,11 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
   const handleDeleteConfirm = async () => {
     try {
       setLoading(true);
-      await initializeWeaviate();
-      await deleteObjects(collectionName, Array.from(selectedIds));
+      await client.deleteObjects(collection, Array.from(selectedIds));
       setDeleteModalOpen(false);
       setSelectionMode(false);
       setSelectedIds(new Set());
+      onChanged();
       await fetchData();
     } catch (err) {
       console.error('Error deleting objects:', err);
@@ -151,22 +135,9 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
     );
   }
 
-  const columns: ColumnDef[] = properties.map((prop) => ({
-    key: prop.name,
-    label: prop.name,
-    dataType: prop.dataType,
-    render: (value: unknown) => {
-      if (Array.isArray(value)) {
-        return value.join(', ');
-      }
-      return String(value);
-    },
-  }));
+  const columns = propertyColumns(collection, info.sortable);
 
   const handleSort = (columnKey: string) => {
-    const column = columns.find((col) => col.key === columnKey);
-    if (!column?.dataType?.includes('date')) return;
-
     setSortConfig((current) => {
       if (current?.property === columnKey) {
         if (current.order === 'desc') {
@@ -178,18 +149,9 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
     });
   };
 
-  const handleRowClick = (row: CollectionData) => {
-    const id = (row._additional as { id?: string })?.id;
-    if (id) {
-      setEditingObjectId(id);
-      setEditModalOpen(true);
-    }
-  };
-
-  const handleRefresh = () => {
-    setOffset(0);
-    setData([]);
-    fetchData(false);
+  const handleSaved = () => {
+    onChanged();
+    fetchData();
   };
 
   return (
@@ -200,7 +162,7 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
         </button>
         <div className="flex gap-2">
           <button
-            onClick={handleRefresh}
+            onClick={() => fetchData()}
             className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 flex items-center gap-2"
             title="Refresh objects list"
           >
@@ -220,12 +182,14 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
             </svg>
             Refresh
           </button>
-          <button
-            onClick={() => setCreateModalOpen(true)}
-            className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
-          >
-            + Create Object
-          </button>
+          {collection.canCreate && (
+            <button
+              onClick={() => setCreateModalOpen(true)}
+              className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
+            >
+              + Create Object
+            </button>
+          )}
           <button
             onClick={handleDeleteClick}
             className={`px-4 py-2 rounded-md ${
@@ -266,12 +230,10 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
         selectionMode={selectionMode}
         selectedIds={selectedIds}
         onSelect={handleSelect}
-        onRowClick={handleRowClick}
+        onRowClick={(row) => setEditingObjectId(row._additional?.id ?? null)}
       />
 
-      <div ref={bottomRef}></div>
-
-      {canLoadMore && (
+      {nextCursor !== null && (
         <div className="flex justify-center gap-4">
           <button
             onClick={handleLoadMore}
@@ -294,31 +256,31 @@ export function CollectionView({ collectionName, properties, onBack }: Collectio
         onClose={() => setDeleteModalOpen(false)}
         onDelete={handleDeleteConfirm}
         selectedCount={selectedIds.size}
+        warning={
+          collection.linked && info.keepsDanglingLinks
+            ? 'Relationships that point to these objects are not deleted, and will lead nowhere.'
+            : collection.kind === 'node'
+              ? 'All relationships attached to these nodes are deleted too.'
+              : undefined
+        }
       />
 
-      <CreateObjectModal
-        isOpen={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        onSuccess={async () => {
-          await fetchData();
-        }}
-        collectionName={collectionName}
-        properties={properties}
-      />
+      {createModalOpen && (
+        <ObjectModal
+          client={client}
+          collection={collection}
+          onClose={() => setCreateModalOpen(false)}
+          onSuccess={handleSaved}
+        />
+      )}
 
       {editingObjectId && (
-        <EditObjectModal
-          isOpen={editModalOpen}
-          onClose={() => {
-            setEditModalOpen(false);
-            setEditingObjectId(null);
-          }}
-          onSuccess={async () => {
-            await fetchData();
-          }}
-          collectionName={collectionName}
+        <ObjectModal
+          client={client}
+          collection={collection}
           objectId={editingObjectId}
-          properties={properties}
+          onClose={() => setEditingObjectId(null)}
+          onSuccess={handleSaved}
         />
       )}
     </div>

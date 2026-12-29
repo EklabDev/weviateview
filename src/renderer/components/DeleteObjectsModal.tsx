@@ -5,6 +5,7 @@ interface DeleteObjectsModalProps {
   onClose: () => void;
   onDelete: () => void;
   selectedCount: number;
+  warning?: string;
 }
 
 export function DeleteObjectsModal({
@@ -12,9 +13,9 @@ export function DeleteObjectsModal({
   onClose,
   onDelete,
   selectedCount,
+  warning,
 }: DeleteObjectsModalProps) {
   const [inputValue, setInputValue] = useState('');
-  const modalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -51,7 +52,7 @@ export function DeleteObjectsModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 text-gray-900"
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 text-gray-900"
       onClick={onClose}
     >
       <div
@@ -73,6 +74,7 @@ export function DeleteObjectsModal({
             You are about to delete {selectedCount} {selectedCount === 1 ? 'object' : 'objects'}. This
             action cannot be undone.
           </p>
+          {warning && <p className="text-red-700">{warning}</p>}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">

@@ -1,0 +1,44 @@
+[package]
+name = "weviateview"
+version = "1.2.0"
+description = "Desktop explorer for vector, graph and multi-model databases"
+authors = ["EKLAB"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.95"
+
+[lib]
+name = "weviateview_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arrow-array = "59"
+arrow-cast = "59"
+arrow-json = "59"
+arrow-schema = "59"
+base64 = "0.22"
+futures = "0.3"
+lancedb = { version = "0.42.1", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "charset", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3"
+
+[profile.release]
+# Link-time optimization across LanceDB's dependencies takes over 11 GB of memory.
+lto = false
+strip = true
+
+# LanceDB brings a large dependency tree; full debug info for it takes many gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

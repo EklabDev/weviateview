@@ -1,0 +1,143 @@
+# Only runs when started by hand, for an existing tag:
+#   gh workflow run release.yml --ref v1.2
+# or "Run workflow" in the Actions tab, with the tag chosen instead of a branch.
+# The Mac apps are normally built, signed and notarized on a Mac. If that release exists,
+# this only adds the Linux installers to it. Otherwise it makes the release, with Mac apps that
+# are not notarized.
+name: Release
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check that the tag matches the app version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::Choose a tag to run this for, not the branch $GITHUB_REF_NAME"
+            exit 1
+          fi
+          version=$(node -p "require('./package.json').version")
+          tag=${GITHUB_REF_NAME#v}
+          # Allow v1.1 as well as v1.1.0 for version 1.1.0.
+          if [ "$tag" != "$version" ] && [ "$tag.0" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    needs: check
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+            protoc: osx-universal_binary
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+            protoc: osx-universal_binary
+          # The oldest supported Ubuntu, so that the app also runs on older distributions.
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+            protoc: linux-x86_64
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Tauri's Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev patchelf xdg-utils libfuse2
+      - name: Install protoc, which LanceDB needs to build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTOC_VERSION: '37.1'
+          PROTOC_PLATFORM: ${{ matrix.protoc }}
+        run: |
+          mkdir protoc-dist
+          gh release download "v$PROTOC_VERSION" --repo protocolbuffers/protobuf \
+            --pattern "protoc-$PROTOC_VERSION-$PROTOC_PLATFORM.zip" --output protoc.zip
+          unzip -q protoc.zip -d protoc-dist
+          protoc-dist/bin/protoc --version
+          echo "$GITHUB_WORKSPACE/protoc-dist/bin" >> "$GITHUB_PATH"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+      - run: npm ci
+      - name: Build installers
+        env:
+          # Ad-hoc signature: Apple Silicon refuses to run unsigned apps.
+          APPLE_SIGNING_IDENTITY: '-'
+        run: npm run build -- --target "$TARGET" --bundles "${{ matrix.bundles }}"
+      - name: Run Rust tests
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --target "$TARGET"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.name }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: installers
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            find installers -type f \( -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 \
+              gh release upload "$GITHUB_REF_NAME"
+            exit 0
+          fi
+          cat > notes.md <<'NOTES'
+          The macOS app is not signed with a developer certificate, so macOS may block it the first time. Try to open it, then choose **Open Anyway** in System Settings > Privacy & Security.
+
+          On a Mac, use the `aarch64` file for Apple Silicon and the `x64` file for Intel.
+          NOTES
+          find installers -type f -print0 | xargs -0 \
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "WeviateView $GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes

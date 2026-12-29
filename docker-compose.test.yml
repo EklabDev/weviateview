@@ -1,0 +1,59 @@
+# Throwaway databases for `npm run test:integration`. Nothing is persisted.
+name: weviateview-test
+services:
+  weaviate:
+    image: semitechnologies/weaviate:1.34.0
+    ports: ["127.0.0.1:18080:8080"]
+    environment:
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      PERSISTENCE_DATA_PATH: /tmp/weaviate
+      DEFAULT_VECTORIZER_MODULE: none
+      CLUSTER_HOSTNAME: node1
+  qdrant:
+    image: qdrant/qdrant:v1.16.0
+    ports: ["127.0.0.1:18081:6333"]
+    environment:
+      QDRANT__SERVICE__API_KEY: test-key
+  chroma:
+    image: chromadb/chroma:1.3.0
+    ports: ["127.0.0.1:18082:8000"]
+  neo4j:
+    image: neo4j:5.26-community
+    ports: ["127.0.0.1:18083:7474"]
+    environment:
+      NEO4J_AUTH: neo4j/test-password
+      NEO4J_server_memory_heap_max__size: 512m
+  arcadedb:
+    image: arcadedata/arcadedb:26.5.1
+    ports: ["127.0.0.1:18084:2480"]
+    environment:
+      JAVA_OPTS: "-Darcadedb.server.rootPassword=test-password -Darcadedb.server.defaultDatabases=test[root]"
+  pinecone:
+    image: ghcr.io/pinecone-io/pinecone-local:latest
+    # Each index gets its own port, and the server reports that port to clients.
+    ports: ["127.0.0.1:5080-5089:5080-5089"]
+    environment:
+      PORT: 5080
+      PINECONE_HOST: localhost
+  typesense:
+    image: typesense/typesense:30.2
+    ports: ["127.0.0.1:18085:8108"]
+    tmpfs: [/data]
+    command: --data-dir /data --api-key=test-key
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    ports: ["127.0.0.1:18086:9200"]
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      # Otherwise it refuses new indices when the disk is over 90% full.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+  arangodb:
+    image: arangodb:3.12.15
+    ports: ["127.0.0.1:18087:8529"]
+    environment:
+      ARANGO_ROOT_PASSWORD: test-password
+  dgraph:
+    image: dgraph/standalone:v25.5.2
+    ports: ["127.0.0.1:18088:8080"]
